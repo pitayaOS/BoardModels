@@ -1,6 +1,6 @@
 # BoardModels
 
-3D models of single-board computers in real size, and the programs that make them. Each board has a folder: a model for Quick Look and other programs (`.usdz`), the same for Blender (`.blend`), two pictures, and its description in Swift.
+3D models of single-board computers in real size, and the programs that make them. Each board has a folder: a model for Quick Look and other programs (`.usdz`), the same for Blender (`.blend`), its pictures, and its description in Swift.
 
 | Maker | Boards |
 |---|---|
@@ -17,6 +17,7 @@ The sizes were measured in photos and in published drawings, which are not inclu
 | `pi5.usdz` | For looking, and for other programs. In metres, y up. On a Mac, select it in the Finder and press the space bar. The surfaces are simple colours, metal and the printed board |
 | `pi5.blend` | For Blender 5.3: the board with the surfaces, the light and the camera of the pictures. One unit is a millimetre. Press F12 for a picture |
 | `pi5.png`, `pi5-above.png` | 1024 x 1024, transparent, with a shadow; the second from higher up |
+| `pi5-below.png` | The underside, only where a board has one of its own: so far the Raspberry Pi 5 |
 | `*.swift` | The description of the board, in millimetres |
 
 They were made for pictures. Don't cut a case after them without measuring a real board.
@@ -31,7 +32,7 @@ They were made for pictures. Don't cut a case after them without measuring a rea
 | | |
 |---|---|
 | <img src="raspberrypi/pi5/pi5.png" width="380" alt="Raspberry Pi 5 from the side of the HDMI sockets"> | <img src="raspberrypi/cm5/cm5.png" width="380" alt="Compute Module 5"> |
-| [Raspberry Pi 5](raspberrypi/pi5): 85 x 56 mm; with the sockets that stand out, 88.7 x 57.3 x 17.7 mm | [Compute Module 5](raspberrypi/cm5): 55 x 40 x 4.6 mm |
+| [Raspberry Pi 5](raspberrypi/pi5): 85 x 56 mm; with all that stands out, 88.7 x 57.3 x 19.0 mm. [From below](raspberrypi/pi5/pi5-below.png) | [Compute Module 5](raspberrypi/cm5): 55 x 40 x 4.6 mm |
 | <img src="raspberrypi/pi500/pi500.png" width="380" alt="Raspberry Pi 500 from behind, with blank keys"> | <img src="raspberrypi/pi500plus/pi500plus.png" width="380" alt="Raspberry Pi 500+ from behind, with blank keys and coloured light under them"> |
 | [Raspberry Pi 500](raspberrypi/pi500): 286 x 122 x 23 mm | [Raspberry Pi 500+](raspberrypi/pi500plus): 312 x 123 x 36 mm |
 
@@ -39,7 +40,8 @@ What is only near:
 
 - The larger parts on the boards are where they are on a real one, to about 0.2 mm. The smallest parts are only near, and so are the heights on the Compute Module and the angle at which the keyboards lean.
 - **The lines on the boards are drawn for the look.** They are not the real wiring.
-- The undersides are plain but for the two connectors of the Compute Module and the feet of the keyboards, and nothing is inside the chips and the cases. The sockets have their tongues and most contacts, but no springs or other small parts inside.
+- The underside of the Raspberry Pi 5 is as near as its upper side, but the heights there are estimated, and so are single parts among the hundreds of smallest ones. The undersides of the others are plain but for the two connectors of the Compute Module and the feet of the keyboards.
+- Nothing is inside the chips and the cases. The sockets have their tongues and most contacts, but no springs or other small parts inside.
 - The keyboards have the American layout and blank keys. The keys of the 500 can be up to about a millimetre from their real places. The 500+ shows the pins of its header, which its maker's photos show under a dark cover.
 
 Raspberry Pi is a trademark of Raspberry Pi Ltd. This project is not affiliated with or endorsed by Raspberry Pi Ltd.
@@ -74,6 +76,8 @@ let model = Board(size: (60, 40), thickness: 1.6, foot: 1, corner: 2, holes: [(3
     },
     print: { p in p.pen(.white, 0.15); p.outline(19, 11, 16, 16) })
 ```
+
+A board can also have an underside: `underside { ... }` among its parts, `printBelow` for what is printed there, and `below` for the picture. `raspberrypi/pi5/Underside.swift` shows how.
 
 All of it is in millimetres from the upper left corner of the board, seen from above. `scale` is about 85 divided by the board's width: so every board fills its picture alike. This draws it in some seconds, without Blender:
 

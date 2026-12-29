@@ -4,7 +4,7 @@
 #include <metal_raytracing>
 using namespace metal; using namespace raytracing;
 struct Material { float4 color; float4 numbers; float4 extra; };
-struct Frame { float4 eye, right, up, forward; float4 board; uint4 size; float4 look; };   // look: exposure, strength of the shadow, strength of the light behind
+struct Frame { float4 eye, right, up, forward; float4 board; uint4 size; float4 look; };   // look: exposure, strength of the shadow, strength of the light behind, how high the model is if it lies on its back
 static uint next(thread uint &s) { s = s * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 static float rnd(thread uint &s) { return float(next(s) >> 8) / 16777216.0; }
 static float hash(float3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -31,7 +31,7 @@ static float3 ggx(float3 v, float a, thread uint &s) {     // visible normals (H
 }
 static float smith(float c, float a) { float t = (1 - c * c) / max(1e-6, c * c); return 2 / (1 + sqrt(1 + a * a * t)); }
 kernel void trace(uint2 id [[thread_position_in_grid]], constant Frame &f [[buffer(0)]], device const packed_float3 *normals [[buffer(1)]], device const uint *kinds [[buffer(2)]], constant Material *materials [[buffer(3)]],
-                  primitive_acceleration_structure world [[buffer(4)]], device float4 *sum [[buffer(5)]], device float2 *shade [[buffer(6)]], device const packed_float3 *points [[buffer(7)]], texture2d<float> print [[texture(0)]], texture2d<float> raised [[texture(1)]]) {
+                  primitive_acceleration_structure world [[buffer(4)]], device float4 *sum [[buffer(5)]], device float2 *shade [[buffer(6)]], device const packed_float3 *points [[buffer(7)]], texture2d<float> printAbove [[texture(0)]], texture2d<float> raisedAbove [[texture(1)]], texture2d<float> printBelow [[texture(2)]], texture2d<float> raisedBelow [[texture(3)]]) {
     uint s = id.x * 1973u + id.y * 9277u + f.size.z * 26699u + 1u; next(s); next(s);
     float2 q = (float2(id) + float2(rnd(s), rnd(s))) / float2(f.size.xy) * 2 - 1; q.y = -q.y;
     float3 front = normalize(float3(-f.forward.x, 0, -f.forward.z));
@@ -60,10 +60,12 @@ kernel void trace(uint2 id [[thread_position_in_grid]], constant Frame &f [[buff
         float3 n = normalize(float3(normals[i*3]) * (1 - u.x - u.y) + float3(normals[i*3+1]) * u.x + float3(normals[i*3+2]) * u.y), v = -r.direction;
         if (dot(g, v) < 0) g = -g; if (dot(n, g) < 0) n = -n; if (dot(n, v) < 0.02) n = normalize(n + v * (0.03 - dot(n, v)));
         float3 color = m.color.rgb; float metal = m.color.w, rough = m.numbers.x;
-        if (m.numbers.w > 0.5) { float2 w = float2((p.x + f.board.x / 2) / f.board.x, (p.z + f.board.y / 2) / f.board.y); float4 c = print.sample(smooth, w);
-            float2 e = 0.05 / f.board.xy; float hx = raised.sample(smooth, w + float2(e.x, 0)).r - raised.sample(smooth, w - float2(e.x, 0)).r, hz = raised.sample(smooth, w + float2(0, e.y)).r - raised.sample(smooth, w - float2(0, e.y)).r; n = normalize(n - 0.45 * float3(hx, 0, hz)); if (c.a < 0.5) { r.origin = p + r.direction * 0.0005; continue; } color = c.rgb; if (c.r > 0.35 && c.b < 0.3) { metal = 0.45; rough = 0.38; } }
+        float3 own = f.look.w > 0 ? float3(-p.x, f.look.w - p.y, p.z) : p;        // the place on the model itself, also when it is turned over
+        if (m.numbers.w > 0.5) { bool isBelow = m.numbers.w > 1.5; texture2d<float> print = isBelow ? printBelow : printAbove, raised = isBelow ? raisedBelow : raisedAbove; float side = isBelow ? -1 : 1;
+            float2 w = float2((side * own.x + f.board.x / 2) / f.board.x, (own.z + f.board.y / 2) / f.board.y); float4 c = print.sample(smooth, w);
+            float2 e = 0.05 / f.board.xy; float hx = raised.sample(smooth, w + float2(e.x, 0)).r - raised.sample(smooth, w - float2(e.x, 0)).r, hz = raised.sample(smooth, w + float2(0, e.y)).r - raised.sample(smooth, w - float2(0, e.y)).r; n = normalize(n - 0.45 * float3(hx * side * (f.look.w > 0 ? -1 : 1), 0, hz)); if (c.a < 0.5) { r.origin = p + r.direction * 0.0005; continue; } color = c.rgb; if (c.r > 0.35 && c.b < 0.3) { metal = 0.45; rough = 0.38; } }
         if (m.extra.z > 0 && abs(n.y) < 0.5) {     // glass fibre between green coats, with thin lines of copper
-            float h = (p.y - f.board.z) * 1.4 / f.board.w, core = smoothstep(0.12, 0.20, h) * (1 - smoothstep(1.20, 1.28, h)), line = 0; for (int q = 1; q < 4; q++) line += smoothstep(0.03, 0.01, abs(h - 0.14 - 0.28 * q));
+            float h = (own.y - f.board.z) * 1.4 / f.board.w, core = smoothstep(0.12, 0.20, h) * (1 - smoothstep(1.20, 1.28, h)), line = 0; for (int q = 1; q < 4; q++) line += smoothstep(0.03, 0.01, abs(h - 0.14 - 0.28 * q));
             color = mix(color, float3(0.44, 0.52, 0.10), core * 0.85); color = mix(color, float3(0.30, 0.34, 0.08), core * 0.5 * min(line, 1.0)); }
         if (first) { covered = 1; first = false; }
         if (m.numbers.z > 0) light += through * color * m.numbers.z;

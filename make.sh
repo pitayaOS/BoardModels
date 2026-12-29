@@ -32,8 +32,9 @@ for board in "${boards[@]}"; do
     [ -n "${BLENDER:-}" ] || continue
     "$out/program" model "$out/$name.board"
     gzip -9 -n -f "$out/$name.board"
-    # The .blend, and the two pictures with the samples of those here
-    for what in file large small; do "$BLENDER" -b --factory-startup --python-exit-code 1 -P common/render_board.py -- "$out/$name.board.gz" "$out" 1024 1024 "$what"; done
+    # The .blend, and the pictures with the samples of those here; one from below only if the board has an underside of its own
+    for what in file large small below; do "$BLENDER" -b --factory-startup --python-exit-code 1 -P common/render_board.py -- "$out/$name.board.gz" "$out" 1024 1024 "$what"; done
     mv "$out/$name-large-1024.png" "$out/$name.png"; mv "$out/$name-small-1024.png" "$out/$name-above.png"
+    [ ! -f "$out/$name-below-1024.png" ] || mv "$out/$name-below-1024.png" "$out/$name-below.png"
 done
 echo "in build: ${boards[*]}"

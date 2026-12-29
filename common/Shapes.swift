@@ -17,7 +17,7 @@ func small(_ x: Double, _ y: Double, _ long: Double, _ wide: Double, _ h: Double
     if turned != 0 { part((x - long/2)...(x + long/2), (y - wide/2)...(y + wide/2), h, m, round: 0.05, turned: turned, segments: 1); for s in [-1.0, 1.0] { let ex = x + s * long * 0.4 * cos(turned), ey = y - s * long * 0.4 * sin(turned); part((ex - end/2)...(ex + end/2), (ey - wide/2 - 0.02)...(ey + wide/2 + 0.02), h + 0.04, tin, round: 0.08, turned: turned, segments: 2) }; return }
     part((x - a/2 + (along ? end : 0.03))...(x + a/2 - (along ? end : 0.03)), (y - b/2 + (along ? 0.03 : end))...(y + b/2 - (along ? 0.03 : end)), h, m, round: 0.05, segments: 1)
     for s in [-1.0, 1.0] { let ex = along ? x + s * (long/2 - end/2) : x, ey = along ? y : y + s * (long/2 - end/2), ew = along ? end : wide, ed = along ? wide : end
-        part((ex - ew/2)...(ex + ew/2), (ey - ed/2)...(ey + ed/2), h + 0.04, tin, round: min(0.1, h * 0.25), segments: 2)
+        part((ex - ew/2)...(ex + ew/2), (ey - ed/2)...(ey + ed/2), h + 0.04, tin, round: min(0.1, h * 0.25), segments: fineness < 20 ? 1 : 2)
         let out = min(0.22, long * 0.12); drop(ex + (along ? s * ew/2 : 0), ey + (along ? 0 : s * ed/2), along ? out * 2 : wide, along ? wide : out * 2, h * 0.6, tin) }
 }
 /// Legs of a chip along one side.

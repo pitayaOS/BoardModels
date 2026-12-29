@@ -31,6 +31,8 @@ struct Board {
     var under: (width: Double, depth: Double, side: Double)? = nil      // what the shadow follows where the bottom is smaller than the whole, and how far it runs out at the sides
     var parts: () -> Void
     var print: (Printer) -> Void = { _ in }
+    var printBelow: ((Printer) -> Void)? = nil      // the underside, drawn as one sees it when the board is turned over like a page
+    var below: View? = nil                          // a picture of it; the board lies turned over on the table then
 }
 
 // MARK: Materials
@@ -107,9 +109,22 @@ func sheet() {
     var t = simd_float4x4(simd_quatf(angle: -.pi/2, axis: SIMD3(1, 0, 0))); t.columns.3 = SIMD4(0, Float(foot + T/2), 0, 1); add(g, t, boardEdge)
     let plane = SCNPlane(width: W - 0.24, height: D - 0.24); var q = simd_float4x4(simd_quatf(angle: -.pi/2, axis: SIMD3(1, 0, 0))); q.columns.3 = SIMD4(0, Float(top + 0.012), 0, 1); add(plane, q, printed)
 }
+/// What is made in here lies on the underside: in millimetres from the corner at the upper left as one sees it from below, with the board turned over like a page.
+func underside(_ make: () -> Void) {
+    let start = waiting.count, before = taken, usual = fineness; make(); taken = before; fineness = usual
+    let over = simd_float4x4(SIMD4(-1, 0, 0, 0), SIMD4(0, -1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, Float(2 * foot + T), 0, 1)); for i in start..<waiting.count { waiting[i].1 = over * waiting[i].1 }
+}
+/// What is printed on the underside. Its material is made only for a board that has it, so the others keep their list.
+let printedBelow: UInt32 = { let m = material("printedBelow", 1, 1, 1, rough: 0.17, printed: true, wave: 0.004, smudge: 0.25); materials[Int(m)].numbers.w = 2; return m }()
+func sheetBelow() { let plane = SCNPlane(width: W - 0.24, height: D - 0.24); var q = simd_float4x4(simd_quatf(angle: -.pi/2, axis: SIMD3(1, 0, 0))); q.columns.3 = SIMD4(0, Float(top + 0.012), 0, 1); add(plane, q, printedBelow) }
+/// Turns the finished model over, for its picture from below.
+func turnOver() -> Float { let high = positions.map(\.y).max()!; positions = positions.map { SIMD3(-$0.x, high - $0.y, $0.z) }; normals = normals.map { SIMD3(-$0.x, -$0.y, $0.z) }; return high }
+
+/// How many pieces a round form has. Fewer for what is tiny and there in hundreds.
+var fineness = 20
 /// A drop of solder, or a shallow dome.
 func drop(_ x: Double, _ y: Double, _ w: Double, _ d: Double, _ h: Double, _ m: UInt32, up: Double = 0) {
-    let g = SCNSphere(radius: 1); g.segmentCount = 20; var t = at(x - W/2, top + up, y - D/2)
+    let g = SCNSphere(radius: 1); g.segmentCount = fineness; var t = at(x - W/2, top + up, y - D/2)
     t.columns.0 *= Float(w / 2); t.columns.1 *= Float(h); t.columns.2 *= Float(d / 2); add(g, t, m)
 }
 
@@ -140,10 +155,12 @@ final class Printer {
     func pad(_ x: Double, _ y: Double) { c.setFillColor(colour(.ring)); c.fill(CGRect(x: x - 0.8, y: y - 0.8, width: 1.6, height: 1.6)); c.setFillColor(colour(.hole)); c.fillEllipse(in: CGRect(x: x - 0.45, y: y - 0.45, width: 0.9, height: 0.9)) }
     func outline(_ x: Double, _ y: Double, _ w: Double, _ h: Double) { c.stroke(CGRect(x: x, y: y, width: w, height: h)) }
 }
-func draw(_ print: (Printer) -> Void, _ colour: @escaping (Layer) -> CGColor) -> [UInt8] {
+func draw(_ print: (Printer) -> Void, below: Bool = false, _ colour: @escaping (Layer) -> CGColor) -> [UInt8] {
+    let holes = below ? holes.map { (W - $0.0, $0.1) } : holes, plainHoles = below ? plainHoles.map { (W - $0.0, $0.1) } : plainHoles
     var pixels = [UInt8](repeating: 0, count: tw * th * 4)
     let c = CGContext(data: &pixels, width: tw, height: th, bitsPerComponent: 8, bytesPerRow: tw * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    c.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: W * k, height: D * k), cornerWidth: corner * k, cornerHeight: corner * k, transform: nil)); c.clip()
+    let rim = below ? 0.16 * k : 0       // so that the sheet on the underside ends within the board's rounded edge and is not seen from above
+    c.addPath(CGPath(roundedRect: CGRect(x: rim, y: rim, width: W * k - 2 * rim, height: D * k - 2 * rim), cornerWidth: corner * k - rim, cornerHeight: corner * k - rim, transform: nil)); c.clip()
     c.setFillColor(colour(.mask)); c.fill(CGRect(x: 0, y: 0, width: tw, height: th)); c.translateBy(x: 0, y: D * k); c.scaleBy(x: k, y: -k); c.setLineCap(.round); c.setLineJoin(.round)
     print(Printer(c, colour))
     for (x, y) in holes { c.setFillColor(colour(.ring)); c.fillEllipse(in: CGRect(x: x - 2.85, y: y - 2.85, width: 5.7, height: 5.7)); c.setBlendMode(.clear); c.fillEllipse(in: CGRect(x: x - 1.45, y: y - 1.45, width: 2.9, height: 2.9)); c.setBlendMode(.normal) }
@@ -152,8 +169,8 @@ func draw(_ print: (Printer) -> Void, _ colour: @escaping (Layer) -> CGColor) ->
 }
 func rgb(_ c: Colours.Colour) -> CGColor { rgb(c.x, c.y, c.z) }
 func rgb(_ r: Double, _ g: Double, _ b: Double) -> CGColor { CGColor(srgbRed: r, green: g, blue: b, alpha: 1) }
-func printedColours(_ b: Board) -> [UInt8] { draw(b.print) { switch $0 { case .mask: rgb(b.colours.mask); case .pour: rgb(b.colours.pour); case .bare: rgb(b.colours.bare); case .trace: rgb(b.colours.trace); case .via: rgb(b.colours.via); case .hole: rgb(b.colours.hole); case .white: rgb(b.colours.print); case .ring: rgb(b.colours.ring); case .copper: rgb(b.colours.copper) } } }
-func printedHeights(_ b: Board) -> [UInt8] { draw(b.print) { let h = switch $0 { case .mask, .bare: 0.2; case .pour, .trace: 0.6; case .via: 0.55; case .hole: 0.1; case .white: 0.75; case .ring, .copper: 0.5 }; return rgb(h, h, h) } }
+func printedColours(_ b: Board, below: Bool = false) -> [UInt8] { draw(below ? b.printBelow! : b.print, below: below) { switch $0 { case .mask: rgb(b.colours.mask); case .pour: rgb(b.colours.pour); case .bare: rgb(b.colours.bare); case .trace: rgb(b.colours.trace); case .via: rgb(b.colours.via); case .hole: rgb(b.colours.hole); case .white: rgb(b.colours.print); case .ring: rgb(b.colours.ring); case .copper: rgb(b.colours.copper) } } }
+func printedHeights(_ b: Board, below: Bool = false) -> [UInt8] { draw(below ? b.printBelow! : b.print, below: below) { let h = switch $0 { case .mask, .bare: 0.2; case .pour, .trace: 0.6; case .via: 0.55; case .hole: 0.1; case .white: 0.75; case .ring, .copper: 0.5 }; return rgb(h, h, h) } }
 
 // MARK: Light
 
@@ -163,8 +180,11 @@ func export(_ b: Board, to path: String) throws {
     // A line of JSON with the sizes, then the blobs one after another: places and normals of each corner, a material for each triangle, colours, heights.
     func data<T>(_ a: [T]) -> Data { a.withUnsafeBytes { Data($0) } }
     let list = zip(materialNames, materials).map { ["name": $0, "color": [$1.color.x, $1.color.y, $1.color.z], "metal": $1.color.w, "rough": $1.numbers.x, "glow": $1.numbers.z] as [String: Any] }
-    var file = try JSONSerialization.data(withJSONObject: ["triangles": kinds.count, "width": tw, "height": th, "board": [W * scale, D * scale], "scale": scale, "foot": foot * scale, "thickness": T * scale, "corner": corner * scale, "ringMetal": b.ringMetal, "behind": b.behind, "exposure": b.exposure, "close": b.close, "coat": [b.colours.coat.x, b.colours.coat.y, b.colours.coat.z], "tint": [b.colours.tint.x, b.colours.tint.y, b.colours.tint.z], "hole": b.holes.first.map { [abs($0.0 - W/2) * scale, abs($0.1 - D/2) * scale] } ?? [0, 0], "under": b.under.map { [$0.width * scale, $0.depth * scale, $0.side * scale] } ?? [], "views": ["large": numbers(b.large), "small": numbers(b.small)], "materials": list] as [String: Any], options: .sortedKeys); file.append(10)
+    var head: [String: Any] = ["triangles": kinds.count, "width": tw, "height": th, "board": [W * scale, D * scale], "scale": scale, "foot": foot * scale, "thickness": T * scale, "corner": corner * scale, "ringMetal": b.ringMetal, "behind": b.behind, "exposure": b.exposure, "close": b.close, "coat": [b.colours.coat.x, b.colours.coat.y, b.colours.coat.z], "tint": [b.colours.tint.x, b.colours.tint.y, b.colours.tint.z], "hole": b.holes.first.map { [abs($0.0 - W/2) * scale, abs($0.1 - D/2) * scale] } ?? [0, 0], "under": b.under.map { [$0.width * scale, $0.depth * scale, $0.side * scale] } ?? [], "views": ["large": numbers(b.large), "small": numbers(b.small)].merging(b.below.map { ["below": numbers($0)] } ?? [:]) { $1 }, "materials": list]
+    if b.printBelow != nil { head["below"] = true }
+    var file = try JSONSerialization.data(withJSONObject: head, options: .sortedKeys); file.append(10)
     file.append(data(positions.flatMap { [$0.x, $0.y, $0.z] })); file.append(data(normals.flatMap { [$0.x, $0.y, $0.z] })); file.append(data(kinds)); file.append(contentsOf: pixels); file.append(contentsOf: heights)
+    if b.printBelow != nil { file.append(contentsOf: printedColours(b, below: true)); file.append(contentsOf: printedHeights(b, below: true)) }
     try file.write(to: URL(filePath: path)); print("\(kinds.count) triangles")
 }
 
@@ -172,8 +192,10 @@ private func buffer<T>(_ a: [T], _ device: MTLDevice) -> MTLBuffer { a.withUnsaf
 /// The graphics processor with the model on it, for drafts.
 final class Studio {
     struct Frame { var eye, right, up, forward, board: SIMD4<Float>; var size: SIMD4<UInt32>; var look: SIMD4<Float> }
-    let device: MTLDevice, behind: Float, exposure: Double, queue: MTLCommandQueue, pipeline: MTLComputePipelineState, packed: MTLBuffer, packedNormals: MTLBuffer, kindsBuffer: MTLBuffer, materialBuffer: MTLBuffer, world: MTLAccelerationStructure, print_: MTLTexture, raised: MTLTexture
-    init(_ b: Board, shader: String) throws {
+    let device: MTLDevice, behind: Float, exposure: Double, queue: MTLCommandQueue, pipeline: MTLComputePipelineState, packed: MTLBuffer, packedNormals: MTLBuffer, kindsBuffer: MTLBuffer, materialBuffer: MTLBuffer, world: MTLAccelerationStructure, prints: [MTLTexture], turnedOver: Float
+    /// `turnedOver` is how high the model is, if it lies on its back.
+    init(_ b: Board, shader: String, turnedOver: Float = 0) throws {
+        self.turnedOver = turnedOver
         let pixels = printedColours(b), heights = printedHeights(b)
         behind = Float(b.behind); exposure = b.exposure; device = MTLCreateSystemDefaultDevice()!; queue = device.makeCommandQueue()!; let options = MTLCompileOptions(); options.languageVersion = .version3_1
         let library = try device.makeLibrary(source: String(contentsOf: URL(filePath: shader), encoding: .utf8), options: options); pipeline = try device.makeComputePipelineState(function: library.makeFunction(name: "trace")!)
@@ -182,10 +204,11 @@ final class Studio {
         let structure = MTLPrimitiveAccelerationStructureDescriptor(); structure.geometryDescriptors = [geometry]
         let sizes = device.accelerationStructureSizes(descriptor: structure); world = device.makeAccelerationStructure(size: sizes.accelerationStructureSize)!
         do { let c = queue.makeCommandBuffer()!, e = c.makeAccelerationStructureCommandEncoder()!; e.build(accelerationStructure: world, descriptor: structure, scratchBuffer: device.makeBuffer(length: sizes.buildScratchBufferSize, options: .storageModePrivate)!, scratchBufferOffset: 0); e.endEncoding(); c.commit(); c.waitUntilCompleted() }
-        let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm_srgb, width: tw, height: th, mipmapped: false); print_ = device.makeTexture(descriptor: td)!
-        print_.replace(region: MTLRegionMake2D(0, 0, tw, th), mipmapLevel: 0, withBytes: pixels, bytesPerRow: tw * 4)
-        let hd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: tw, height: th, mipmapped: false); raised = device.makeTexture(descriptor: hd)!
-        raised.replace(region: MTLRegionMake2D(0, 0, tw, th), mipmapLevel: 0, withBytes: heights, bytesPerRow: tw * 4)
+        // colours and heights from above, and the same from below; without an underside of its own those from above again
+        let hasBelow = b.printBelow != nil, layers = [pixels, heights, hasBelow ? printedColours(b, below: true) : pixels, hasBelow ? printedHeights(b, below: true) : heights], maker = device
+        prints = layers.enumerated().map { i, bytes in
+            let t = maker.makeTexture(descriptor: MTLTextureDescriptor.texture2DDescriptor(pixelFormat: i % 2 == 0 ? .rgba8Unorm_srgb : .rgba8Unorm, width: tw, height: th, mipmapped: false))!
+            t.replace(region: MTLRegionMake2D(0, 0, tw, th), mipmapLevel: 0, withBytes: bytes, bytesPerRow: tw * 4); return t }
     }
     /// A picture from that place, transparent where there is nothing, over its shadow.
     func picture(_ v: View, side: Int, rounds: Int) -> CGImage {
@@ -193,11 +216,11 @@ final class Studio {
         let sum = device.makeBuffer(length: side * side * 16, options: .storageModeShared)!, shade = device.makeBuffer(length: side * side * 8, options: .storageModeShared)!
         memset(sum.contents(), 0, sum.length); memset(shade.contents(), 0, shade.length)
         let far: Float = 520, back = SIMD3<Float>(Float(cos(lift) * sin(turn)), Float(sin(lift)), Float(cos(lift) * cos(turn))), forward = -back, right = simd_normalize(simd_cross(forward, SIMD3(0, 1, 0))), up = simd_cross(right, forward), half = Float(span / 2) / far
-        var frame = Frame(eye: SIMD4(middle + back * far, 1), right: SIMD4(right * half, 0), up: SIMD4(up * half, 0), forward: SIMD4(forward, 0), board: SIMD4(Float(W * scale), Float(D * scale), Float(foot * scale), Float(T * scale)), size: SIMD4(UInt32(side), UInt32(side), 0, 0), look: SIMD4(Float(exposure), 0.75, behind, 0))
+        var frame = Frame(eye: SIMD4(middle + back * far, 1), right: SIMD4(right * half, 0), up: SIMD4(up * half, 0), forward: SIMD4(forward, 0), board: SIMD4(Float(W * scale), Float(D * scale), Float(foot * scale), Float(T * scale)), size: SIMD4(UInt32(side), UInt32(side), 0, 0), look: SIMD4(Float(exposure), 0.75, behind, turnedOver))
         for round in 0..<rounds {
             frame.size.z = UInt32(round); let c = queue.makeCommandBuffer()!, e = c.makeComputeCommandEncoder()!
             e.setComputePipelineState(pipeline); e.setBytes(&frame, length: MemoryLayout<Frame>.stride, index: 0); for (i, b) in [packedNormals, kindsBuffer, materialBuffer].enumerated() { e.setBuffer(b, offset: 0, index: i + 1) }
-            e.setAccelerationStructure(world, bufferIndex: 4); e.setBuffer(sum, offset: 0, index: 5); e.setBuffer(shade, offset: 0, index: 6); e.setBuffer(packed, offset: 0, index: 7); e.setTexture(print_, index: 0); e.setTexture(raised, index: 1)
+            e.setAccelerationStructure(world, bufferIndex: 4); e.setBuffer(sum, offset: 0, index: 5); e.setBuffer(shade, offset: 0, index: 6); e.setBuffer(packed, offset: 0, index: 7); for (i, t) in prints.enumerated() { e.setTexture(t, index: i) }
             e.dispatchThreads(MTLSize(width: side, height: side, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1)); e.endEncoding(); c.commit(); c.waitUntilCompleted(); if let error = c.error { fatalError("\(error)") }
         }
         /// Straight up to a bright grey, then softly towards white, so that metal keeps its gradients.

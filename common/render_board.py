@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Renders our model of a board with Cycles. Blender 5.3, without a window:
 
-  Blender -b --factory-startup -P render_board.py -- <model.board.gz> <output folder> [size=1024] [samples=1024] [view=large|small|file]
+  Blender -b --factory-startup -P render_board.py -- <model.board.gz> <output folder> [size=1024] [samples=1024] [view=large|small|below|file]
 
 With "file" it renders nothing and writes <board>.blend: the board in its studio, with camera and light. A picture made from that has no shadow, as that is worked out here.
 
@@ -24,12 +24,15 @@ with gzip.open(MODEL) as f:
     head = json.loads(f.readline()); n, tw, th = head["triangles"], head["width"], head["height"]
     take = lambda count, kind: np.frombuffer(f.read(count * np.dtype(kind).itemsize), kind)
     places, normals, kinds = take(n * 9, "<f4").reshape(-1, 3), take(n * 9, "<f4").reshape(-1, 3), take(n, "<u4")
-    colours, heights = take(tw * th * 4, "u1").reshape(th, tw, 4), take(tw * th * 4, "u1").reshape(th, tw, 4)
+    prints = {"printed": [take(tw * th * 4, "u1").reshape(th, tw, 4) for _ in range(2)]}       # colours and heights
+    if head.get("below"): prints["printedBelow"] = [take(tw * th * 4, "u1").reshape(th, tw, 4) for _ in range(2)]
 # In the studio every board stands about equally large, so that light, shadow and lens are the same for all. In a file one unit is a millimetre instead: whatever is a length is multiplied by U.
 U = 1.0 / head["scale"] if AS_FILE else 1.0; FAR = 520.0 * U      # 520 as in Studio.swift
 places = places * np.float32(U); W, D = (v * U for v in head["board"]); FOOT, THICK, CORNER = head["foot"] * U, head["thickness"] * U, head["corner"] * U
 VIEWS = {name: (v[0], v[1] * U, tuple(k * U for k in v[2:5])) for name, v in head["views"].items()}      # degrees above the table, millimetres across, the middle
 CLOSE, BEHIND = head.get("close", 0.0), head.get("behind", 1.0)       # seen from near; strength of the light behind
+if VIEW not in VIEWS: print("this board has no view", VIEW); sys.exit(0)
+BELOW = VIEW == "below"       # the board lies turned over on the table
 EXPOSURE, around = head.get("exposure", 1.06), head["views"][VIEW][5]
 if around not in (0, 180): sys.exit("only from the front and from behind")
 turn = lambda a: np.stack([a[:, 0], -a[:, 2], a[:, 1]], 1) * ([-1, -1, 1] if around else [1, 1, 1])       # Blender's z is up; seen from the other side the model turns, not the studio
@@ -56,7 +59,7 @@ class Surface:
         except AttributeError: pass
         self.t = self.m.node_tree; self.t.nodes.clear(); self.b = self.node("ShaderNodeBsdfPrincipled"); self.o = self.node("ShaderNodeOutputMaterial"); self.link(self.b.outputs[0], self.o.inputs["Surface"])
         self.g = self.node("ShaderNodeNewGeometry"); self.bumps = None; self.place, self.up = self.g.outputs["Position"], self.g.outputs["Normal"]
-        if AS_FILE: own = self.node("ShaderNodeTexCoord"); self.place, self.up = own.outputs["Object"], own.outputs["Normal"]      # so that somebody can move the board
+        if AS_FILE or BELOW: own = self.node("ShaderNodeTexCoord"); self.place, self.up = own.outputs["Object"], own.outputs["Normal"]      # so that the board can be moved and turned over
     def node(self, kind, **values):
         k = self.t.nodes.new(kind)
         for a, v in values.items(): setattr(k, a, v)
@@ -133,10 +136,11 @@ def surface(name, given):
         layer = s.math("ABSOLUTE", s.math("SUBTRACT", s.math("FRACT", s.math("DIVIDE", s.math("SUBTRACT", z, 0.02 * U), layers)), 0.5)); line = s.math("MULTIPLY", s.math("GREATER_THAN", layer, 0.44 - 0.05 * CLOSE), 0.45 + 0.35 * CLOSE)
         fibre = s.noise(0.5, 3.0, 0.6, (1, 1, 0.12)); core = s.mix(s.mix((0.36, 0.43, 0.075), (0.50, 0.58, 0.13), fibre), tuple(v * (1 - 0.45 * CLOSE) for v in (0.26, 0.29, 0.06)), line); s.link(s.mix(tuple(head["coat"]), core, inside), s.b.inputs["Base Color"])
         s.rough(0.45, (fibre, 0.2)); s.bump(fibre, 0.006); put(s.b, "Subsurface Weight", 0.10); put(s.b, "Subsurface Radius", (0.4, 0.8, 0.2)); put(s.b, "Subsurface Scale", 0.5 * U)
-    elif name == "printed":                      # copper under a clear green coat: gloss on top, soft below, the pattern a little raised
+    elif name in prints:                      # copper under a clear green coat: gloss on top, soft below, the pattern a little raised
+        colours, heights = prints[name]; side, more = (-1.0, " below") if name == "printedBelow" else (1.0, "")       # from below left and right change places
         def picture(name, pixels, data):
-            i = bpy.data.images.new(name, tw, th, alpha=True, is_data=data); i.pixels.foreach_set((pixels[::-1].astype(np.float32) / 255).ravel()); i.pack(); k = s.node("ShaderNodeTexImage", image=i, interpolation="Cubic" if data else "Linear", extension="EXTEND"); return k
-        xyz = s.node("ShaderNodeSeparateXYZ"); s.link(s.place, xyz.inputs[0]); at = s.node("ShaderNodeCombineXYZ"); s.link(s.math("DIVIDE", s.math("ADD", xyz.outputs["X"], W/2), W), at.inputs[0]); s.link(s.math("DIVIDE", s.math("ADD", xyz.outputs["Y"], D/2), D), at.inputs[1])
+            i = bpy.data.images.new(name + more, tw, th, alpha=True, is_data=data); i.pixels.foreach_set((pixels[::-1].astype(np.float32) / 255).ravel()); i.pack(); k = s.node("ShaderNodeTexImage", image=i, interpolation="Cubic" if data else "Linear", extension="EXTEND"); return k
+        xyz = s.node("ShaderNodeSeparateXYZ"); s.link(s.place, xyz.inputs[0]); at = s.node("ShaderNodeCombineXYZ"); s.link(s.math("DIVIDE", s.math("ADD", s.math("MULTIPLY", xyz.outputs["X"], side) if side < 0 else xyz.outputs["X"], W/2), W), at.inputs[0]); s.link(s.math("DIVIDE", s.math("ADD", xyz.outputs["Y"], D/2), D), at.inputs[1])
         c8 = colours.astype(np.int16); is_gold = (c8[..., 0] > 200) & (c8[..., 2] < 140); mask = np.zeros_like(colours); mask[..., :3] = (is_gold * 255)[..., None]; mask[..., 3] = 255
         shown, raised, metal = picture("colours", colours, False), picture("heights", heights, True), picture("gold", mask, True)
         for k in (shown, raised, metal): s.link(at.outputs[0], k.inputs["Vector"])
@@ -165,6 +169,9 @@ for i, given_material in enumerate(head["materials"]):
     mine = np.repeat(kinds == i, 3)
     if mine.any(): parts.append(mesh(given_material["name"], places[mine], normals[mine], surface(given_material["name"], given_material)))
 print(n, "triangles in", len(parts), "parts")
+if BELOW:
+    HIGH = float(places[:, 2].max())
+    for o in parts: o.rotation_euler = (0, math.pi, 0); o.location = (0, 0, HIGH)
 
 # --- the room: the same light as in Studio.metal, on the inside of a large ball. It has a size, so that a flat sheet shows a gradient.
 def step(a, b, x): t = np.clip((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t)
@@ -230,8 +237,20 @@ def shadow(size, view, far, board, corner, side=0.0):
         ex = np.maximum(np.abs(x) - (w / 2 - r), 0) / (side + r); ey = np.where(y < 0, np.maximum(-y - (d / 2 - r), 0) / (front + r), np.maximum(y - (d / 2 - r), 0) / (back + r)); return np.clip(np.hypot(ex, ey), 0, 1)
     near, soft = 1 - beyond(max(1.6, side), 2.4, 0.8), 1 - beyond(max(3.6, side * 1.8), 13.0, 1.5)
     return np.where(np.isfinite(t), 0.46 * near ** 2 * (3 - 2 * near) + 0.26 * soft ** 3, 0)[..., None]
+def shadow_below():
+    """The board stands on its highest parts, so its shadow is faint and wide, and dark only where these touch the table."""
+    lift, across, (mx, my, mz) = VIEWS[VIEW]; lift = math.radians(lift); half = across / 2 / FAR; at = ((np.arange(SIZE) + 0.5) / SIZE * 2 - 1) * half; u, v = np.meshgrid(at, -at)
+    eye = (mx, -mz - FAR * math.cos(lift), my + FAR * math.sin(lift)); down = v * math.cos(lift) - math.sin(lift); t = np.where(down < 0, -eye[2] / np.minimum(down, -1e-6), np.inf); x = eye[0] + t * u; y = eye[1] + t * (math.cos(lift) + v * math.sin(lift))
+    def dark(points, inside, outside):      # 1 below these points, 0 so many millimetres beyond them
+        (x0, y0), (x1, y1) = points.min(0), points.max(0); away = np.hypot(np.maximum(np.maximum(x0 + inside - x, x - x1 + inside), 0), np.maximum(np.maximum(y0 + inside - y, y - y1 + inside), 0)); k = 1 - np.clip(away / (inside + outside), 0, 1); return k * k * (3 - 2 * k)
+    over = places[:, :2] * [-1, 1]; high = places[:, 2]; free = 1 - 0.18 * dark(over, 9, 10)
+    for low, strength, wide in ((1.0, 0.42, 2.5), (4.0, 0.22, 7.0)):        # what is within so many millimetres of the table, in clusters from left to right
+        near = over[high > high.max() - low]; order = np.argsort(near[:, 1]); near = near[order]; cuts = np.nonzero(np.diff(near[:, 1]) > 1.5)[0] + 1
+        for group in np.split(near, cuts): free = free * (1 - strength * dark(group, 0.8, wide))
+    i = np.minimum(np.arange(SIZE), SIZE - 1 - np.arange(SIZE)) / (0.05 * SIZE); rim = np.clip(np.minimum.outer(i, i), 0, 1)       # nothing at the picture's border
+    return np.where(np.isfinite(t), (1 - free) * rim * rim * (3 - 2 * rim), 0)[..., None]
 # SHADOW END
-under = head.get("under") or (W, D, 0.0); missing = shadow(SIZE, VIEWS[VIEW], FAR, tuple(under[:2]), CORNER, under[2])
+under = head.get("under") or (W, D, 0.0); missing = shadow_below() if BELOW else shadow(SIZE, VIEWS[VIEW], FAR, tuple(under[:2]), CORNER, under[2])
 
 # --- the picture: the same curve from light to colour as Studio.swift, the board over its shadow
 def curve(v): x = np.maximum(v, 0) * EXPOSURE; k = 0.55; z = np.where(x < k, x, k + (1 - k) * (1 - np.exp(-(np.maximum(x, k) - k) / (1 - k)))); return np.where(z <= 0.0031308, z * 12.92, 1.055 * np.maximum(z, 1e-9) ** (1 / 2.4) - 0.055)

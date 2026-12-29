@@ -53,7 +53,7 @@ func writeUSDZ(_ b: Board, name: String, to path: String) throws {
     for kind in materials.indices {
         let s = surface(kind, to: millimetres, floor: floor); if s.triangles.isEmpty { continue }
         used.append(kind); count += s.triangles.count / 3
-        let low = s.places.reduce(s.places[0], simd_min), high = s.places.reduce(s.places[0], simd_max), isPrinted = materials[kind].numbers.w == 1
+        let low = s.places.reduce(s.places[0], simd_min), high = s.places.reduce(s.places[0], simd_max), isPrinted = materials[kind].numbers.w >= 1, side: Float = materials[kind].numbers.w == 2 ? -1 : 1
         text += """
                 def Mesh "\(materialNames[kind])" (
                     prepend apiSchemas = ["MaterialBindingAPI"]
@@ -72,7 +72,7 @@ func writeUSDZ(_ b: Board, name: String, to path: String) throws {
 
             """
         if isPrinted {
-            text += "            texCoord2f[] primvars:st = [\(s.places.map { "(\(($0.x / Float(W) + 0.5)), \(0.5 - $0.z / Float(D)))" }.joined(separator: ", "))] (\n                interpolation = \"vertex\"\n            )\n"
+            text += "            texCoord2f[] primvars:st = [\(s.places.map { "(\((side * $0.x / Float(W) + 0.5)), \(0.5 - $0.z / Float(D)))" }.joined(separator: ", "))] (\n                interpolation = \"vertex\"\n            )\n"
         }
         text += "        }\n\n"
     }
@@ -82,7 +82,7 @@ func writeUSDZ(_ b: Board, name: String, to path: String) throws {
         // Metal is only half metal here: whole metal shows nothing but its surroundings, and in Quick Look those are dark above, so every lid would be black.
         func three(_ v: SIMD4<Float>, _ share: Float) -> String { "(\(v.x * share), \(v.y * share), \(v.z * share))" }
         text += "        def Material \"\(name_)\"\n        {\n            token outputs:surface.connect = <\(here)/Surface.outputs:surface>\n\n            def Shader \"Surface\"\n            {\n                uniform token info:id = \"UsdPreviewSurface\"\n"
-        if m.numbers.w == 1 {
+        if m.numbers.w >= 1 {
             text += "                color3f inputs:diffuseColor.connect = <\(here)/Printed.outputs:rgb>\n                float inputs:opacity.connect = <\(here)/Printed.outputs:a>\n                float inputs:opacityThreshold = 0.5\n                float inputs:clearcoat = 0.6\n                float inputs:clearcoatRoughness = 0.1\n                float inputs:roughness = 0.42\n"
         } else {
             text += "                color3f inputs:diffuseColor = \(three(colour, 1))\n                float inputs:roughness = \(colour.w == 1 ? max(m.numbers.x, 0.35) : m.numbers.x)\n"
@@ -90,7 +90,7 @@ func writeUSDZ(_ b: Board, name: String, to path: String) throws {
             if glow > 0 { text += "                color3f inputs:emissiveColor = \(three(colour, glow))\n" }
         }
         text += "                float inputs:metallic = \(colour.w * 0.5)\n                token outputs:surface\n            }\n"
-        if m.numbers.w == 1 {
+        if m.numbers.w >= 1 {
             text += """
 
                             def Shader "Place"
@@ -103,7 +103,7 @@ func writeUSDZ(_ b: Board, name: String, to path: String) throws {
                             def Shader "Printed"
                             {
                                 uniform token info:id = "UsdUVTexture"
-                                asset inputs:file = @printed.png@
+                                asset inputs:file = @\(m.numbers.w == 2 ? "printed-below" : "printed").png@
                                 token inputs:sourceColorSpace = "sRGB"
                                 float2 inputs:st.connect = <\(here)/Place.outputs:result>
                                 token inputs:wrapS = "clamp"
@@ -119,10 +119,10 @@ func writeUSDZ(_ b: Board, name: String, to path: String) throws {
     text += "    }\n}\n"
     try text.write(to: folder.appending(path: "model.usda"), atomically: true, encoding: .utf8)
     var packed = ["model.usdc"]
-    if used.contains(where: { materials[$0].numbers.w == 1 }) {
-        var pixels = printedColours(b)
+    for (number, name) in [(1, "printed.png"), (2, "printed-below.png")] where used.contains(where: { materials[$0].numbers.w == Float(number) }) {
+        var pixels = printedColours(b, below: number == 2)
         let picture = pixels.withUnsafeMutableBytes { p in CGContext(data: p.baseAddress, width: tw, height: th, bitsPerComponent: 8, bytesPerRow: tw * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()! }
-        try save(picture, folder.appending(path: "printed.png").path); packed.append("printed.png")
+        try save(picture, folder.appending(path: name).path); packed.append(name)
     }
     try run("usdcat", ["-o", "model.usdc", "model.usda"], in: folder)
     let target = URL(filePath: path); try? files.removeItem(at: target)

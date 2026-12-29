@@ -6,7 +6,7 @@
 //   program model pi5.board && gzip -9 pi5.board        the model for Blender, and then:
 //   Blender -b --factory-startup -P common/render_board.py -- pi5.board.gz <folder> 1024 1024 large          makes pi5-large-1024.png; the same with small, and with file a .blend
 //   program icon pi5-large-1024.png pi5-small-1024.png pi5.iconset && iconutil -c icns pi5.iconset        an icon for macOS from both pictures
-//   program draft common/Studio.metal draft.png [large|small|height,width,x,y,z,turned] [side] [rounds]          a look in some seconds, without Blender
+//   program draft common/Studio.metal draft.png [large|small|below|height,width,x,y,z,turned] [side] [rounds]          a look in some seconds, without Blender
 
 import AppKit
 
@@ -20,8 +20,10 @@ case "usdz":
     build(model); try writeUSDZ(model, name: name, to: given[1])
 case "icon" where given.count == 4: try icon(large: given[1], small: given[2], folder: given[3])
 case "draft" where given.count > 2:
-    build(model); let studio = try Studio(model, shader: given[1]), which = given.count > 3 ? given[3] : "large", n = which.split(separator: ",").compactMap { Double($0) }
-    let view = n.count == 6 ? View(height: n[0], width: n[1], middle: SIMD3(n[2], n[3], n[4]), turned: n[5]) : which == "small" ? model.small : model.large
+    let which = given.count > 3 ? given[3] : "large"; build(model)
+    if which == "below", model.below == nil { print("this board has no underside of its own"); exit(2) }
+    let studio = try Studio(model, shader: given[1], turnedOver: which == "below" ? turnOver() : 0), n = which.split(separator: ",").compactMap { Double($0) }
+    let view = n.count == 6 ? View(height: n[0], width: n[1], middle: SIMD3(n[2], n[3], n[4]), turned: n[5]) : which == "small" ? model.small : which == "below" ? model.below! : model.large
     try save(studio.picture(view, side: given.count > 4 ? Int(given[4])! : 1024, rounds: given.count > 5 ? Int(given[5])! : 1500), given[2])
 default: print("see common/main.swift"); exit(2)
 }

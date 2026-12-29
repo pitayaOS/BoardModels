@@ -7,7 +7,8 @@ import SceneKit
 import simd
 
 let model = Board(size: (85, 56), thickness: 1.4, foot: 1, corner: 3, holes: [(3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5)], plainHoles: [(61.5, 9.6), (3.5, 46.25)],
-    large: View(height: 15, width: 120, middle: SIMD3(2.2, 9.5, 0)), small: View(height: 48, width: 101, middle: SIMD3(2.2, 3, 0)), parts: pi5Parts, print: pi5Print)
+    large: View(height: 15, width: 120, middle: SIMD3(2.2, 9.5, 0)), small: View(height: 48, width: 101, middle: SIMD3(2.2, 3, 0)), parts: pi5Parts, print: pi5Print,
+    printBelow: pi5PrintBelow, below: View(height: 48, width: 104, middle: SIMD3(-1.5, 14.5, 0)))
 
 func pi5Parts() {
     sheet()
@@ -70,6 +71,7 @@ func pi5Parts() {
 
     usb(2.45...15.55, plastic, dark, contacts: 0, dimples: false); usb(20.5...33.6, blue, blue, contacts: 5, dimples: true); usbBack(2.45...15.55, plastic, ribs: true); usbBack(20.5...33.6, blue, ribs: false)
     ethernet(45.95)
+    pi5Underside()
 }
 
 /// Bundles of lines, drawn for the look.
